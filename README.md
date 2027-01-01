@@ -9,6 +9,7 @@ A Go server with a native C input backend runs on the computer; an Expo (React N
 - **Scroll**: two-finger drag, vertical and horizontal.
 - **Keyboard**: full text input including Unicode, plus Backspace, Enter, Space.
 - **Alt+Tab bar**: switch windows with haptic feedback (Cmd+Tab on macOS).
+- **Volume buttons** (Android app): change the PC volume while the trackpad is open. iOS and browsers do not let an app take over these buttons.
 - **Sensitivity**: separate sliders for mouse and scroll speed.
 - **Auto-discovery**: mDNS (`_remotepad._tcp`) and network scan, or enter the IP by hand.
 - **Password check on connect**: a wrong password is reported right away instead of silently ignoring every tap.

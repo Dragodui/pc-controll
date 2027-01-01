@@ -24,6 +24,10 @@ static WORD windows_key_code(pc_key_t key) {
         return VK_SPACE;
     case PC_KEY_TAB:
         return VK_TAB;
+    case PC_KEY_VOLUME_UP:
+        return VK_VOLUME_UP;
+    case PC_KEY_VOLUME_DOWN:
+        return VK_VOLUME_DOWN;
     default:
         return 0;
     }

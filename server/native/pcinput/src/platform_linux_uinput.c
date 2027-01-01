@@ -211,6 +211,10 @@ static int linux_uinput_key_code(pc_key_t key) {
         return KEY_SPACE;
     case PC_KEY_TAB:
         return KEY_TAB;
+    case PC_KEY_VOLUME_UP:
+        return KEY_VOLUMEUP;
+    case PC_KEY_VOLUME_DOWN:
+        return KEY_VOLUMEDOWN;
     default:
         return 0;
     }

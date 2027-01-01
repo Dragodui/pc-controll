@@ -5,6 +5,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as Network from 'expo-network';
 import * as Haptics from 'expo-haptics';
 import { canDiscover, hostDevice, mdnsDiscover, passwordFromURL } from './discovery';
+import { captureVolumeKeys } from './volumeKeys';
 
 const SERVER_PORT = 1212;
 
@@ -359,6 +360,12 @@ export function useRemoteControl() {
 
     return () => subscription.remove();
   }, []);
+
+  // The phone's volume buttons control the PC only while it is connected.
+  useEffect(() => {
+    if (currentScreen !== 'control' || status !== 'Connected') return undefined;
+    return captureVolumeKeys((direction) => send({ type: 'tap', key: `volume_${direction}` }));
+  }, [currentScreen, status, activeDevice]);
 
   useEffect(() => {
     loadData();

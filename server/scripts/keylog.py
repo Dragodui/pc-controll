@@ -22,7 +22,7 @@ if len(devs) > 1:
 NAMES = {1:"ESC",2:"1",3:"2",4:"3",5:"4",6:"5",7:"6",8:"7",9:"8",10:"9",11:"0",12:"-",13:"=",14:"BACKSPACE",15:"TAB",
  16:"q",17:"w",18:"e",19:"r",20:"t",21:"y",22:"u",23:"i",24:"o",25:"p",26:"[",27:"]",28:"ENTER",29:"LCTRL",
  30:"a",31:"s",32:"d",33:"f",34:"g",35:"h",36:"j",37:"k",38:"l",39:";",40:"'",42:"LSHIFT",44:"z",45:"x",46:"c",
- 47:"v",48:"b",49:"n",50:"m",51:",",52:".",53:"/",56:"LALT",57:"SPACE",125:"LMETA",272:"BTN_LEFT",273:"BTN_RIGHT",274:"BTN_MIDDLE"}
+ 47:"v",48:"b",49:"n",50:"m",51:",",52:".",53:"/",56:"LALT",57:"SPACE",114:"VOLUMEDOWN",115:"VOLUMEUP",125:"LMETA",272:"BTN_LEFT",273:"BTN_RIGHT",274:"BTN_MIDDLE"}
 FMT = "llHHi"; SZ = struct.calcsize(FMT)
 secs = float(sys.argv[1]) if len(sys.argv) > 1 else 15
 fd = os.open(dev, os.O_RDONLY | os.O_NONBLOCK)
