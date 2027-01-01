@@ -8,6 +8,10 @@ import { canDiscover, hostDevice, mdnsDiscover, passwordFromURL } from './discov
 
 const SERVER_PORT = 1212;
 
+// A phone that just woke up may need a few seconds to rejoin Wi-Fi.
+const CONNECT_TIMEOUT_MS = 5000;
+const RECONNECT_DELAYS_MS = [500, 1000, 2000, 4000];
+
 // React Native's Alert is a no-op in the browser, so the web build would show
 // nothing at all. Route messages to the native dialog or to window.alert.
 const notify = (title, message) => {
@@ -42,8 +46,12 @@ export function useRemoteControl() {
 
   const altTabStep = useRef(0);
   const ws = useRef(null);
-  const authenticated = useRef(false);
-  const rejected = useRef(false);
+  // Device whose password was accepted and that the user has not left. While it
+  // is set, a lost connection is retried instead of returning to the list.
+  const session = useRef(null);
+  const connectTimer = useRef(null);
+  const retryTimer = useRef(null);
+  const retryCount = useRef(0);
   const inputRef = useRef(null);
   const prevInputText = useRef('');
   const pendingMove = useRef({ x: 0, y: 0 });
@@ -51,6 +59,7 @@ export function useRemoteControl() {
   const scrollAccum = useRef(0);
   const smoothMove = useRef({ x: 0, y: 0 });
   const appState = useRef(AppState.currentState);
+  const wasInBackground = useRef(false);
 
   const send = (data) => {
     if (ws.current?.readyState === WebSocket.OPEN && activeDevice) {
@@ -58,22 +67,50 @@ export function useRemoteControl() {
     }
   };
 
+  // Clears ws.current before closing, so late events of the old socket are
+  // recognised as stale and cannot disturb a newer connection.
+  const dropSocket = () => {
+    clearTimeout(connectTimer.current);
+    clearTimeout(retryTimer.current);
+    const socket = ws.current;
+    ws.current = null;
+    socket?.close();
+  };
+
   // The socket opens for anyone; the server confirms the password with an
   // auth_ok reply. Until that arrives the trackpad stays hidden, so a wrong
   // password is reported instead of silently dropping every command.
   const connectToDevice = (device) => {
-    if (ws.current) ws.current.close();
-    authenticated.current = false;
-    rejected.current = false;
+    dropSocket();
+    if (session.current?.id !== device.id) {
+      session.current = null;
+      retryCount.current = 0;
+    }
     setActiveDevice(device);
-    setStatus('Connecting');
+    setStatus(session.current ? 'Reconnecting' : 'Connecting');
 
     const socket = new WebSocket(`ws://${device.ip}:${device.port}/ws`);
     ws.current = socket;
 
-    socket.onopen = () => socket.send(JSON.stringify({ type: 'auth', token: device.pass }));
+    const handleLost = () => {
+      if (ws.current !== socket) return;
+      dropSocket();
+      if (session.current) {
+        scheduleReconnect();
+        return;
+      }
+      setStatus('Offline');
+      setCurrentScreen('list');
+      notify('Not connected', `${device.ip}:${device.port} did not answer.`);
+    };
+    connectTimer.current = setTimeout(handleLost, CONNECT_TIMEOUT_MS);
+
+    socket.onopen = () => {
+      if (ws.current === socket) socket.send(JSON.stringify({ type: 'auth', token: device.pass }));
+    };
 
     socket.onmessage = (event) => {
+      if (ws.current !== socket) return;
       let reply;
       try {
         reply = JSON.parse(event.data);
@@ -81,24 +118,31 @@ export function useRemoteControl() {
         return;
       }
       if (reply.type === 'auth_ok') {
-        authenticated.current = true;
+        clearTimeout(connectTimer.current);
+        session.current = device;
+        retryCount.current = 0;
         setStatus('Connected');
         setCurrentScreen('control');
       } else if (reply.type === 'auth_error') {
-        rejected.current = true;
-        socket.close();
+        session.current = null;
+        dropSocket();
         handleWrongPassword(device);
       }
     };
 
-    socket.onclose = () => {
-      setStatus('Offline');
-      if (!authenticated.current && !rejected.current) {
-        setCurrentScreen('list');
-        notify('Not connected', `${device.ip}:${device.port} did not answer.`);
-      }
-    };
-    socket.onerror = () => setStatus('Error');
+    socket.onclose = handleLost;
+  };
+
+  // Keeps trying until it works or the user leaves the trackpad. Nothing is
+  // scheduled in the background; returning to the app reconnects at once.
+  const scheduleReconnect = () => {
+    setStatus('Reconnecting');
+    if (appState.current === 'background') return;
+    const delay = RECONNECT_DELAYS_MS[Math.min(retryCount.current, RECONNECT_DELAYS_MS.length - 1)];
+    retryCount.current += 1;
+    retryTimer.current = setTimeout(() => {
+      if (session.current) connectToDevice(session.current);
+    }, delay);
   };
 
   // Forget the password that was refused so the next tap asks for it again.
@@ -266,7 +310,9 @@ export function useRemoteControl() {
   };
 
   const disconnectToList = () => {
-    ws.current?.close();
+    session.current = null;
+    dropSocket();
+    setStatus('Offline');
     setCurrentScreen('list');
     setActiveDevice(null);
   };
@@ -295,28 +341,41 @@ export function useRemoteControl() {
 
   useEffect(() => {
     const subscription = AppState.addEventListener('change', (nextAppState) => {
-      if (appState.current.match(/inactive|background/) && nextAppState === 'active') {
-        if (activeDevice && (!ws.current || ws.current.readyState !== WebSocket.OPEN)) {
-          connectToDevice(activeDevice);
-        }
-      }
       appState.current = nextAppState;
+      if (nextAppState === 'background') {
+        wasInBackground.current = true;
+        clearTimeout(retryTimer.current);
+        return;
+      }
+      if (nextAppState !== 'active' || !wasInBackground.current) return;
+      wasInBackground.current = false;
+      // A socket that slept with the phone can still report OPEN although the
+      // connection is gone, so replace it without looking at readyState.
+      if (session.current) {
+        retryCount.current = 0;
+        connectToDevice(session.current);
+      }
     });
 
     return () => subscription.remove();
-  }, [activeDevice]);
+  }, []);
 
   useEffect(() => {
     loadData();
     return () => {
-      ws.current?.close();
-      zeroconfRef.current?.stop();
+      session.current = null;
+      dropSocket();
     };
   }, []);
 
   useEffect(() => {
     const interval = setInterval(() => {
-      if (ws.current?.readyState !== WebSocket.OPEN) return;
+      if (ws.current?.readyState !== WebSocket.OPEN) {
+        // Do not replay swipes made while reconnecting as one big jump.
+        pendingMove.current = { x: 0, y: 0 };
+        pendingScroll.current = { x: 0, y: 0 };
+        return;
+      }
       const move = pendingMove.current;
       const scroll = pendingScroll.current;
       pendingMove.current = { x: 0, y: 0 };
