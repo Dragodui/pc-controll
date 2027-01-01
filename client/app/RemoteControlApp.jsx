@@ -249,7 +249,7 @@ export default function RemoteControlApp() {
 
                     <View style={styles.bottomPanel}>
                         <GestureDetector gesture={app.switcherGesture}>
-                            <View style={styles.switchBar}>
+                            <View style={[styles.switchBar, styles.switchBarWide]}>
                                 <Text style={styles.btnText}>ALT + TAB</Text>
                             </View>
                         </GestureDetector>
@@ -258,6 +258,7 @@ export default function RemoteControlApp() {
                             // Web: not keyboard-focusable, otherwise the Enter the server
                             // presses re-triggers this button when the browser runs on the same PC.
                             focusable={false}
+                            style={styles.enterButton}
                             onPress={() =>
                                 app.send({ type: "tap", key: "enter" })
                             }
