@@ -17,7 +17,7 @@ Remote control of a PC from a phone. Go server + native C input backend (`server
 - `server/internal/config` — env config; `dotenv.go` reads `.env` from cwd or next to the executable without overriding existing env vars.
 - `server/native/pcinput/` — C library. `platform_windows.c` (SendInput), `platform_linux_uinput.c` (uinput, clipboard paste for Unicode), `platform_macos.c` (CGEvent). `backend_detect.c` picks by OS or `PCINPUT_BACKEND`.
 - `server/scripts/` — `preflight.sh` (host checks), `fake-phone.js` (replays phone WS commands, Node ≥22, no deps), `keylog.py` (reads raw events from the virtual device), `install-uinput.sh`, `test-phone.sh`.
-- `client/app/useRemoteControl.js` — the phone side of the protocol; `send()` adds `token`.
+- `client/app/useRemoteControl.js` — the phone side of the protocol; `send()` adds `token`. `session` ref = accepted device the user has not left; while set, a lost socket is retried instead of returning to the list. Returning from background always replaces the socket (it can report OPEN while dead).
 - `client/plugins/withAbiFilters.js` — Expo config plugin, arm64-only APK.
 - `server/tools/icongen` — draws the shared icon; `make icons` regenerates the tray PNG and `client/assets/*` (app, adaptive, splash). Edit the generator, not the PNGs.
 - `.github/workflows/build.yml` — builds linux/windows/macOS binaries + APK; `v*` tags publish a release.
