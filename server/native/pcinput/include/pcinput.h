@@ -26,7 +26,9 @@ typedef enum pc_key {
     PC_KEY_ENTER,
     PC_KEY_SHIFT,
     PC_KEY_SPACE,
-    PC_KEY_TAB
+    PC_KEY_TAB,
+    PC_KEY_VOLUME_UP,
+    PC_KEY_VOLUME_DOWN
 } pc_key_t;
 
 typedef struct pc_caps {

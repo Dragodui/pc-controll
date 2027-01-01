@@ -3,6 +3,10 @@
 #include "pcinput_internal.h"
 
 #include <ApplicationServices/ApplicationServices.h>
+#include <IOKit/IOKitLib.h>
+#include <IOKit/hidsystem/IOHIDLib.h>
+#include <IOKit/hidsystem/IOLLEvent.h>
+#include <IOKit/hidsystem/ev_keymap.h>
 
 #include <stdint.h>
 #include <string.h>
@@ -22,6 +26,9 @@
  * reliably carry modifier state across separately posted events, so held
  * modifiers are re-applied to every event flags field. */
 static CGEventFlags g_macos_held_flags = 0;
+
+/* Connection to the HID system for media keys, opened on first use. */
+static io_connect_t g_macos_hid = IO_OBJECT_NULL;
 
 /* PC_KEY_ALT maps to Command: the client uses Alt+Tab for window switching,
  * which is Cmd+Tab on macOS. Option has no equivalent role. */
@@ -113,6 +120,10 @@ static int macos_init(void) {
 
 static void macos_shutdown(void) {
     g_macos_held_flags = 0;
+    if (g_macos_hid != IO_OBJECT_NULL) {
+        IOServiceClose(g_macos_hid);
+        g_macos_hid = IO_OBJECT_NULL;
+    }
 }
 
 static int macos_get_capabilities(pc_caps_t* out) {
@@ -205,11 +216,68 @@ static int macos_mouse_scroll(int dx, int dy) {
     return macos_post(event, "mouse scroll");
 }
 
+static int macos_hid_open(void) {
+    io_service_t service;
+    kern_return_t status;
+
+    if (g_macos_hid != IO_OBJECT_NULL) {
+        return PCINPUT_OK;
+    }
+
+    /* A null port selects the default one; the named constant was renamed in macOS 12. */
+    service = IOServiceGetMatchingService(MACH_PORT_NULL, IOServiceMatching(kIOHIDSystemClass));
+    if (service == IO_OBJECT_NULL) {
+        return pc_backend_error("volume key failed: HID system service not found");
+    }
+    status = IOServiceOpen(service, mach_task_self(), kIOHIDParamConnectType, &g_macos_hid);
+    IOObjectRelease(service);
+    if (status != KERN_SUCCESS) {
+        g_macos_hid = IO_OBJECT_NULL;
+        pc_set_errorf("volume key failed: could not open the HID system (0x%x)", (unsigned int)status);
+        return PCINPUT_ERR_BACKEND;
+    }
+    return PCINPUT_OK;
+}
+
+/* Volume keys are system-defined events, not virtual key codes, so a
+ * CGEvent keyboard event does not change the volume. */
+static int macos_volume_key(int key_type, int down) {
+    NXEventData event;
+    IOGPoint location = {0, 0};
+    kern_return_t status;
+    int result = macos_hid_open();
+
+    if (result != PCINPUT_OK) {
+        return result;
+    }
+
+    memset(&event, 0, sizeof(event));
+    event.compound.subType = NX_SUBTYPE_AUX_CONTROL_BUTTONS;
+    event.compound.misc.L[0] = (key_type << 16) | ((down ? NX_KEYDOWN : NX_KEYUP) << 8);
+
+/* Deprecated since macOS 11 in favour of an Objective-C API, still functional. */
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+    status = IOHIDPostEvent(g_macos_hid, NX_SYSDEFINED, location, &event, kNXEventDataVersion, 0, 0);
+#pragma clang diagnostic pop
+    if (status != KERN_SUCCESS) {
+        pc_set_errorf("volume key failed: IOHIDPostEvent returned 0x%x", (unsigned int)status);
+        return PCINPUT_ERR_BACKEND;
+    }
+    return PCINPUT_OK;
+}
+
 static int macos_keyboard_key(pc_key_t key, int down) {
     CGKeyCode code = macos_key_code(key);
     CGEventFlags modifier;
     int result;
 
+    if (key == PC_KEY_VOLUME_UP) {
+        return macos_volume_key(NX_KEYTYPE_SOUND_UP, down);
+    }
+    if (key == PC_KEY_VOLUME_DOWN) {
+        return macos_volume_key(NX_KEYTYPE_SOUND_DOWN, down);
+    }
     if (code == 0xFFFF) {
         return pc_invalid_argument("unsupported keyboard key");
     }

@@ -22,7 +22,7 @@ endif()
 
 if(APPLE)
     target_sources(pcinput PRIVATE src/platform_macos.c)
-    target_link_libraries(pcinput PRIVATE "-framework ApplicationServices")
+    target_link_libraries(pcinput PRIVATE "-framework ApplicationServices" "-framework IOKit")
 endif()
 
 target_include_directories(pcinput

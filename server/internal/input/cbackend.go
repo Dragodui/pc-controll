@@ -5,7 +5,7 @@ package input
 /*
 #cgo CFLAGS: -I${SRCDIR}/../../native/pcinput/include
 #cgo windows LDFLAGS: -luser32
-#cgo darwin LDFLAGS: -framework ApplicationServices
+#cgo darwin LDFLAGS: -framework ApplicationServices -framework IOKit
 #include <stdlib.h>
 #include "pcinput.h"
 */
@@ -199,6 +199,10 @@ func pcinputKey(key string) (C.pc_key_t, error) {
 		return C.PC_KEY_SPACE, nil
 	case "tab":
 		return C.PC_KEY_TAB, nil
+	case "volume_up":
+		return C.PC_KEY_VOLUME_UP, nil
+	case "volume_down":
+		return C.PC_KEY_VOLUME_DOWN, nil
 	default:
 		return 0, fmt.Errorf("unsupported key for pcinput backend: %s", key)
 	}

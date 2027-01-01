@@ -5,7 +5,7 @@
 //   node scripts/fake-phone.js move click      # only these
 //   HOST=192.168.0.10 node scripts/fake-phone.js
 //
-// Scenarios: auth move scroll click type unicode langswitch keys alttab spotlight flood
+// Scenarios: auth move scroll click type unicode langswitch keys volume alttab spotlight flood
 // Watch your screen: the cursor should draw a square, scroll, type text, etc.
 
 const fs = require("fs");
@@ -105,6 +105,13 @@ const scenarios = {
     send({ type: "tap", key: "space" }); await sleep(100);
     send({ type: "tap", key: "backspace" }); await sleep(100);
     send({ type: "tap", key: "enter" }); await sleep(100);
+  },
+  async volume() {
+    console.log("   volume two steps up, then two steps down");
+    for (const key of ["volume_up", "volume_up", "volume_down", "volume_down"]) {
+      send({ type: "tap", key });
+      await sleep(200);
+    }
   },
   async alttab() {
     console.log("   alt held, tab x2, alt released: window switcher should appear and switch");

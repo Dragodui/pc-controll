@@ -18,13 +18,14 @@ Remote control of a PC from a phone. Go server + native C input backend (`server
 - `server/native/pcinput/` — C library. `platform_windows.c` (SendInput), `platform_linux_uinput.c` (uinput, clipboard paste for Unicode), `platform_macos.c` (CGEvent). `backend_detect.c` picks by OS or `PCINPUT_BACKEND`.
 - `server/scripts/` — `preflight.sh` (host checks), `fake-phone.js` (replays phone WS commands, Node ≥22, no deps), `keylog.py` (reads raw events from the virtual device), `install-uinput.sh`, `test-phone.sh`.
 - `client/app/useRemoteControl.js` — the phone side of the protocol; `send()` adds `token`.
+- `client/modules/volume-keys` — local Expo module (Android only, autolinked from `modules/`): consumes the volume buttons through `ReactActivityHandler` while enabled and emits `onVolumeKey`. JS side: `client/app/volumeKeys.js`, a no-op on iOS and web. Changing it needs a new APK.
 - `client/plugins/withAbiFilters.js` — Expo config plugin, arm64-only APK.
 - `server/tools/icongen` — draws the shared icon; `make icons` regenerates the tray PNG and `client/assets/*` (app, adaptive, splash). Edit the generator, not the PNGs.
 - `.github/workflows/build.yml` — builds linux/windows/macOS binaries + APK; `v*` tags publish a release.
 
 ## Protocol
 
-WebSocket JSON: `{type, x, y, key, value, button, token}`. Types: `auth` (handshake, no input), `move`, `scroll`, `click` (button `left|right|middle`), `type_string` (value), `tap`/`key_down`/`key_up` (key `alt|backspace|command|enter|shift|space|tab`). The token is checked on every message; the first accepted one makes the socket a listed client and gets `{"type":"auth_ok"}` back. A wrong token gets `{"type":"auth_error"}` and the server closes the socket, so clients can report it and guessing costs a reconnect. mDNS service `_remotepad._tcp`.
+WebSocket JSON: `{type, x, y, key, value, button, token}`. Types: `auth` (handshake, no input), `move`, `scroll`, `click` (button `left|right|middle`), `type_string` (value), `tap`/`key_down`/`key_up` (key `alt|backspace|command|enter|shift|space|tab|volume_up|volume_down`). The token is checked on every message; the first accepted one makes the socket a listed client and gets `{"type":"auth_ok"}` back. A wrong token gets `{"type":"auth_error"}` and the server closes the socket, so clients can report it and guessing costs a reconnect. mDNS service `_remotepad._tcp`.
 
 ## Commands
 

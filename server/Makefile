@@ -102,7 +102,7 @@ $(CLIENT)/node_modules: $(CLIENT)/package.json $(CLIENT)/pnpm-lock.yaml
 $(ANDROID_DIR)/gradlew: $(CLIENT)/node_modules $(CLIENT)/app.json
 	cd $(CLIENT) && CI=1 npx expo prebuild --platform android --no-install
 
-$(DIST)/pc-control-client.apk: $(ANDROID_DIR)/gradlew $(shell find $(CLIENT)/app $(CLIENT)/App.jsx $(CLIENT)/index.js -type f 2>/dev/null) | $(DIST)
+$(DIST)/pc-control-client.apk: $(ANDROID_DIR)/gradlew $(shell find $(CLIENT)/app $(CLIENT)/modules $(CLIENT)/App.jsx $(CLIENT)/index.js -type f 2>/dev/null) | $(DIST)
 	# unset make vars: ndk-build (a make) inside Gradle inherits them and breaks
 	cd $(ANDROID_DIR) && env -u MAKEFLAGS -u MAKELEVEL -u MFLAGS ./gradlew assembleRelease --no-daemon -q
 	cp $(APK_OUT) $@
