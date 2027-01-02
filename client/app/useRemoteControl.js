@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Alert, AppState, PermissionsAndroid, Platform } from 'react-native';
+import { Alert, Animated, AppState, PermissionsAndroid, Platform } from 'react-native';
 import { Gesture } from 'react-native-gesture-handler';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as Network from 'expo-network';
@@ -12,6 +12,15 @@ const SERVER_PORT = 1212;
 // A phone that just woke up may need a few seconds to rejoin Wi-Fi.
 const CONNECT_TIMEOUT_MS = 5000;
 const RECONNECT_DELAYS_MS = [500, 1000, 2000, 4000];
+
+// The field only shows what was typed, so it is emptied now and then.
+const MAX_TYPED = 200;
+
+const TOAST_MS = 3000;
+const UNDO_MS = 6000;
+
+const fadeTo = (value, toValue) =>
+  Animated.timing(value, { toValue, duration: 150, useNativeDriver: Platform.OS !== 'web' }).start();
 
 // React Native's Alert is a no-op in the browser, so the web build would show
 // nothing at all. Route messages to the native dialog or to window.alert.
@@ -38,12 +47,22 @@ export function useRemoteControl() {
   const [newPort, setNewPort] = useState(SERVER_PORT.toString());
   const [promptPass, setPromptPass] = useState('');
   const [tempDevice, setTempDevice] = useState(null);
+  const [passError, setPassError] = useState('');
+  const [addError, setAddError] = useState('');
+  const [toast, setToast] = useState(null);
 
   const [status, setStatus] = useState('Offline');
   const [sensitivity, setSensitivity] = useState(1.5);
   const [scrollSensitivity, setScrollSensitivity] = useState(0.5);
   const [smoothFactor, setSmoothFactor] = useState(0.7);
   const [deadzone, setDeadzone] = useState(0.6);
+
+  // Animated values, not state: a render in the middle of a gesture would
+  // rebuild the gesture objects under the finger.
+  const hintOpacity = useRef(new Animated.Value(1)).current;
+  const switcherOpacity = useRef(new Animated.Value(0)).current;
+  const hintShown = useRef(true);
+  const toastTimer = useRef(null);
 
   const altTabStep = useRef(0);
   const ws = useRef(null);
@@ -61,6 +80,28 @@ export function useRemoteControl() {
   const smoothMove = useRef({ x: 0, y: 0 });
   const appState = useRef(AppState.currentState);
   const wasInBackground = useRef(false);
+
+  // Changes the saved list. Takes a function, because callers can run before
+  // the `devices` they closed over has settled.
+  const updateDevices = (change) => {
+    setDevices((prev) => {
+      const updated = change(prev);
+      AsyncStorage.setItem('devices', JSON.stringify(updated));
+      return updated;
+    });
+  };
+
+  const showToast = (text, undo) => {
+    clearTimeout(toastTimer.current);
+    setToast({ text, undo });
+    toastTimer.current = setTimeout(() => setToast(null), undo ? UNDO_MS : TOAST_MS);
+  };
+
+  const hideHint = () => {
+    if (!hintShown.current) return;
+    hintShown.current = false;
+    fadeTo(hintOpacity, 0);
+  };
 
   const send = (data) => {
     if (ws.current?.readyState === WebSocket.OPEN && activeDevice) {
@@ -102,7 +143,7 @@ export function useRemoteControl() {
       }
       setStatus('Offline');
       setCurrentScreen('list');
-      notify('Not connected', `${device.ip}:${device.port} did not answer.`);
+      showToast(`${device.name} did not answer`);
     };
     connectTimer.current = setTimeout(handleLost, CONNECT_TIMEOUT_MS);
 
@@ -120,6 +161,13 @@ export function useRemoteControl() {
       }
       if (reply.type === 'auth_ok') {
         clearTimeout(connectTimer.current);
+        if (!session.current) {
+          hintShown.current = true;
+          hintOpacity.setValue(1);
+          updateDevices((prev) => prev.map((item) => (
+            item.id === device.id ? { ...item, online: true, lastUsed: Date.now() } : item
+          )));
+        }
         session.current = device;
         retryCount.current = 0;
         setStatus('Connected');
@@ -146,19 +194,15 @@ export function useRemoteControl() {
     }, delay);
   };
 
-  // Forget the password that was refused so the next tap asks for it again.
-  // Uses the functional form: this can fire before `devices` state settles,
-  // for example when a scanned QR auto-connects on load.
+  // Forget the password that was refused and ask for it again.
   const handleWrongPassword = (device) => {
     setCurrentScreen('list');
     setActiveDevice(null);
     setStatus('Offline');
-    setDevices((prev) => {
-      const updated = prev.map((item) => (item.id === device.id ? { ...item, pass: '' } : item));
-      AsyncStorage.setItem('devices', JSON.stringify(updated));
-      return updated;
-    });
-    notify('Wrong password', 'The PC refused that password. Check it in the PC Control window.');
+    updateDevices((prev) => prev.map((item) => (item.id === device.id ? { ...item, pass: '' } : item)));
+    setTempDevice(device);
+    setPassError(`${device.name} refused this password. Check it and try again.`);
+    setPassPromptVisible(true);
   };
 
   const ensureAndroidDiscoveryPermissions = async () => {
@@ -173,19 +217,21 @@ export function useRemoteControl() {
     return permissions.every((permission) => results[permission] === PermissionsAndroid.RESULTS.GRANTED);
   };
 
+  // Merges only the result into the current list: it may have changed while
+  // the requests were running.
   const checkOnlineStatus = async (list) => {
-    const updated = await Promise.all(list.map(async (dev) => {
+    const online = new Map(await Promise.all(list.map(async (dev) => {
       try {
         const controller = new AbortController();
         const id = setTimeout(() => controller.abort(), 1000);
         const resp = await fetch(`http://${dev.ip}:${dev.port}/health`, { signal: controller.signal });
         clearTimeout(id);
-        return { ...dev, online: resp.ok };
+        return [dev.id, resp.ok];
       } catch {
-        return { ...dev, online: false };
+        return [dev.id, false];
       }
-    }));
-    setDevices(updated);
+    })));
+    setDevices((prev) => prev.map((dev) => (online.has(dev.id) ? { ...dev, online: online.get(dev.id) } : dev)));
   };
 
   const loadData = async () => {
@@ -245,23 +291,20 @@ export function useRemoteControl() {
       const foundIps = (await Promise.all(scanPromises)).filter((ip) => ip !== null);
       const subnetDevices = foundIps.map((ip) => ({
         id: `${ip}:${SERVER_PORT}`,
-        name: 'Subnet PC',
+        name: ip,
         ip,
         port: SERVER_PORT,
         pass: '',
         online: true,
       }));
 
-      setDevices((prev) => {
-        const combined = [...prev, ...mdnsDevices, ...subnetDevices];
-        const unique = combined.reduce((acc, current) => {
-          const exists = acc.find((item) => item.ip === current.ip && item.port === current.port);
-          if (!exists) return acc.concat([current]);
-          return acc;
-        }, []);
-        AsyncStorage.setItem('devices', JSON.stringify(unique));
-        return unique;
-      });
+      const isSame = (a) => (b) => a.ip === b.ip && a.port === b.port;
+      const found = [...mdnsDevices, ...subnetDevices];
+      updateDevices((prev) => found.reduce(
+        (list, device) => (list.some(isSame(device)) ? list : [...list, device]),
+        prev.map((device) => (found.some(isSame(device)) ? { ...device, online: true } : device)),
+      ));
+      if (found.every((device) => devices.some(isSame(device)))) showToast('No new computers found');
       Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
     } catch {
       notify('Error', 'Check network connection');
@@ -273,49 +316,82 @@ export function useRemoteControl() {
   const handleDevicePress = (device) => {
     if (!device.pass || device.pass === '') {
       setTempDevice(device);
+      setPassError('');
       setPassPromptVisible(true);
       return;
     }
     connectToDevice(device);
   };
 
-  const savePasswordAndConnect = async () => {
-    const updatedDevice = { ...tempDevice, pass: promptPass };
-    const updatedList = devices.map((device) => (device.id === tempDevice.id ? updatedDevice : device));
-    setDevices(updatedList);
-    await AsyncStorage.setItem('devices', JSON.stringify(updatedList));
+  const closePassPrompt = () => {
     setPassPromptVisible(false);
     setPromptPass('');
-    connectToDevice(updatedDevice);
+    setPassError('');
   };
 
-  const addManualDevice = async () => {
-    const device = {
-      id: Date.now().toString(),
-      name: 'Manual',
-      ip: newIp,
-      port: parseInt(newPort, 10),
-      pass: newPass,
-      online: false,
-    };
-    const updated = [...devices, device];
-    setDevices(updated);
-    await AsyncStorage.setItem('devices', JSON.stringify(updated));
+  const savePasswordAndConnect = () => {
+    if (!promptPass) {
+      setPassError('Enter the password');
+      return;
+    }
+    const device = { ...tempDevice, pass: promptPass };
+    updateDevices((prev) => prev.map((item) => (item.id === device.id ? { ...item, pass: promptPass } : item)));
+    closePassPrompt();
+    connectToDevice(device);
+  };
+
+  const closeAddModal = () => {
     setAddModalVisible(false);
+    setNewIp('');
+    setNewPass('');
+    setNewPort(SERVER_PORT.toString());
+    setAddError('');
   };
 
-  const removeDevice = async (deviceId) => {
-    const updated = devices.filter((device) => device.id !== deviceId);
-    setDevices(updated);
-    await AsyncStorage.setItem('devices', JSON.stringify(updated));
+  const addManualDevice = () => {
+    const ip = newIp.trim();
+    const port = Number(newPort);
+    if (!ip) {
+      setAddError('Enter the IP address');
+      return;
+    }
+    if (!Number.isInteger(port) || port < 1 || port > 65535) {
+      setAddError('The port is a number from 1 to 65535');
+      return;
+    }
+    const device = { id: Date.now().toString(), name: ip, ip, port, pass: newPass, online: false };
+    updateDevices((prev) => [...prev, device]);
+    closeAddModal();
+    checkOnlineStatus([device]);
+  };
+
+  const removeDevice = (deviceId) => {
+    const index = devices.findIndex((device) => device.id === deviceId);
+    if (index < 0) return;
+    const removed = devices[index];
+    updateDevices((prev) => prev.filter((device) => device.id !== deviceId));
+    showToast(`${removed.name} removed`, () => {
+      clearTimeout(toastTimer.current);
+      setToast(null);
+      updateDevices((prev) => (
+        prev.some((device) => device.id === deviceId) ? prev : [...prev.slice(0, index), removed, ...prev.slice(index)]
+      ));
+    });
   };
 
   const disconnectToList = () => {
     session.current = null;
     dropSocket();
     setStatus('Offline');
+    setSensModalVisible(false);
     setCurrentScreen('list');
     setActiveDevice(null);
+    checkOnlineStatus(devices);
+  };
+
+  const clearTyped = () => {
+    prevInputText.current = '';
+    inputRef.current?.clear();
   };
 
   const handleType = (text) => {
@@ -325,10 +401,7 @@ export function useRemoteControl() {
       send({ type: 'type_string', value: newChars });
     }
     prevInputText.current = text;
-    if (text.length > 30) {
-      inputRef.current?.clear();
-      prevInputText.current = '';
-    }
+    if (text.length > MAX_TYPED) clearTyped();
   };
 
   const switchLang = () => {
@@ -371,6 +444,7 @@ export function useRemoteControl() {
     loadData();
     return () => {
       session.current = null;
+      clearTimeout(toastTimer.current);
       dropSocket();
     };
   }, []);
@@ -415,20 +489,24 @@ export function useRemoteControl() {
   }, [smoothFactor, activeDevice]);
 
   const moveGesture = Gesture.Pan().minPointers(1).maxPointers(1).onChange((event) => {
+    hideHint();
     pendingMove.current.x += event.changeX * sensitivity;
     pendingMove.current.y += event.changeY * sensitivity;
   });
 
   const scrollGesture = Gesture.Pan().minPointers(2).maxPointers(2).onChange((event) => {
+    hideHint();
     pendingScroll.current.y += event.changeY * scrollSensitivity;
   });
 
   const leftClickGesture = Gesture.Tap().minPointers(1).onEnd(() => {
+    hideHint();
     send({ type: 'click', button: 'left' });
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
   });
 
   const rightClickGesture = Gesture.Tap().minPointers(2).maxDuration(250).maxDistance(15).onEnd(() => {
+    hideHint();
     send({ type: 'click', button: 'right' });
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
   });
@@ -442,6 +520,7 @@ export function useRemoteControl() {
     .activeOffsetX([-10, 10])
     .onBegin(() => {
       altTabStep.current = 0;
+      fadeTo(switcherOpacity, 1);
       send({ type: 'key_down', key: 'alt' });
       send({ type: 'tap', key: 'tab' });
       Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
@@ -464,17 +543,23 @@ export function useRemoteControl() {
       }
     })
     .onFinalize(() => {
+      fadeTo(switcherOpacity, 0);
       send({ type: 'key_up', key: 'alt' });
     });
 
   return {
     activeDevice,
+    addError,
     addManualDevice,
+    clearTyped,
+    closeAddModal,
+    closePassPrompt,
     currentScreen,
     devices,
     disconnectToList,
     handleDevicePress,
     handleType,
+    hintOpacity,
     inputRef,
     isAddModalVisible,
     isPassPromptVisible,
@@ -483,6 +568,7 @@ export function useRemoteControl() {
     newIp,
     newPass,
     newPort,
+    passError,
     persistSetting,
     promptPass,
     removeDevice,
@@ -494,7 +580,6 @@ export function useRemoteControl() {
     setNewIp,
     setNewPass,
     setNewPort,
-    setPassPromptVisible,
     setPromptPass,
     setScrollSensitivity,
     setSensModalVisible,
@@ -505,7 +590,9 @@ export function useRemoteControl() {
     status,
     switchLang,
     switcherGesture,
+    switcherOpacity,
     tempDevice,
+    toast,
     trackpadGesture,
   };
 }
